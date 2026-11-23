@@ -8,6 +8,17 @@ const { execSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
+// Constants
+const ENV_FILES = ['.env', '.env.local', '.env.production'];
+const DANGEROUS_SCRIPTS = ['preinstall', 'postinstall', 'install'];
+const SECRET_PATTERNS = [
+  /api[_-]?key\s*[=:]\s*['"][^'"]+['"]/i,
+  /secret\s*[=:]\s*['"][^'"]+['"]/i,
+  /password\s*[=:]\s*['"][^'"]+['"]/i,
+  /token\s*[=:]\s*['"][^'"]+['"]/i,
+  /private[_-]?key\s*[=:]\s*['"][^'"]+['"]/i
+];
+
 console.log('🔒 Running AiderSync Security Audit...\n');
 
 let issues = 0;
@@ -42,8 +53,7 @@ if (fs.existsSync(packageJsonPath)) {
   check(pkg.license === 'MIT', 'License is MIT (permissive)');
   
   // Check 4: No scripts that could be dangerous
-  const dangerousScripts = ['preinstall', 'postinstall', 'install'];
-  const hasDangerousScripts = dangerousScripts.some(s => pkg.scripts && pkg.scripts[s]);
+  const hasDangerousScripts = DANGEROUS_SCRIPTS.some(s => pkg.scripts && pkg.scripts[s]);
   check(!hasDangerousScripts, 'No dangerous install scripts');
   
   // Check 5: Engines specified
@@ -56,8 +66,7 @@ if (fs.existsSync(packageJsonPath)) {
 }
 
 // Check 7: No .env files committed
-const envFiles = ['.env', '.env.local', '.env.production'];
-envFiles.forEach(file => {
+ENV_FILES.forEach(file => {
   check(!fs.existsSync(path.join(__dirname, '..', file)), `No ${file} file committed`);
 });
 
@@ -80,18 +89,10 @@ collectJsFiles(path.join(__dirname, '..', 'cli'));
 collectJsFiles(path.join(__dirname, '..', 'packages'));
 collectJsFiles(path.join(__dirname, '..', 'integrations'));
 
-const secretPatterns = [
-  /api[_-]?key\s*[=:]\s*['"][^'"]+['"]/i,
-  /secret\s*[=:]\s*['"][^'"]+['"]/i,
-  /password\s*[=:]\s*['"][^'"]+['"]/i,
-  /token\s*[=:]\s*['"][^'"]+['"]/i,
-  /private[_-]?key\s*[=:]\s*['"][^'"]+['"]/i
-];
-
 let secretsFound = false;
 for (const file of sourceFiles) {
   const content = fs.readFileSync(file, 'utf8');
-  for (const pattern of secretPatterns) {
+  for (const pattern of SECRET_PATTERNS) {
     if (pattern.test(content)) {
       console.log(`  ❌ ISSUE: Potential secret found in ${file}`);
       secretsFound = true;

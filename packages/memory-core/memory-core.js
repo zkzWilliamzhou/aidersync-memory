@@ -7,14 +7,44 @@ const Database = require('better-sqlite3');
 const path = require('path');
 const { VectorDB } = require('../vector-db/vector-db');
 
+// Constants
+const DEFAULT_PROJECT_ID = 'default';
+const MEMORY_TYPE_OBSERVATION = 'observation';
+const MEMORY_TYPE_DECISION = 'decision';
+const MEMORY_TYPE_LEARNING = 'learning';
+const MEMORY_TYPE_PREFERENCE = 'preference';
+const MEMORY_TYPE_FILE_CONTEXT = 'file_context';
+const MEMORY_TYPE_FORGOTTEN = 'forgotten';
+const MEMORY_TYPE_REMINDER = 'reminder';
+const TODO_STATUS_PENDING = 'pending';
+const TODO_STATUS_COMPLETED = 'completed';
+const MAX_KNOWLEDGE_RESULTS = 20;
+const HEBBIAN_STRENGTHEN_FACTOR = 1.05;
+const MAX_DECAY_FACTOR = 2.0;
+const MIN_DECAY_FACTOR = 0.1;
+const DECAY_THRESHOLD_DAYS = 1;
+
 class MemoryCore {
+  /**
+   * @param {Object} options - Initialization options
+   * @param {string} [options.projectId='default'] - Project ID for memory isolation
+   * @param {string} [options.dbPath] - Custom database path
+   */
   constructor(options = {}) {
-    this.projectId = options.projectId || 'default';
+    /** @type {string} */
+    this.projectId = options.projectId || DEFAULT_PROJECT_ID;
+    /** @type {string} */
     this.dbPath = options.dbPath || path.join(process.cwd(), '.aidersync', `${this.projectId}.db`);
+    /** @type {VectorDB} */
     this.vectorDb = new VectorDB({ projectId: this.projectId });
+    /** @type {Database|null} */
     this.db = null;
   }
 
+  /**
+   * Initialize the memory core with database and vector store.
+   * @returns {Promise<MemoryCore>} The MemoryCore instance for chaining
+   */
   async initialize() {
     // Ensure directory exists
     const fs = require('fs');
@@ -87,6 +117,17 @@ class MemoryCore {
   }
 
   // Memory storage with automatic vectorization
+  /**
+   * Store a memory with automatic vectorization and knowledge graph extraction.
+   * @param {Object} memory - Memory object to store
+   * @param {string} memory.content - The memory content
+   * @param {string} [memory.type='observation'] - Memory type (observation, decision, learning, preference, file_context)
+   * @param {number} [memory.importance=1] - Importance level (1-4)
+   * @param {string[]} [memory.tags=[]] - Tags for categorization
+   * @param {Object} [memory.metadata={}] - Additional metadata
+   * @param {string} [memory.id] - Custom ID (auto-generated if not provided)
+   * @returns {Promise<string>} The memory ID
+   */
   async store(memory) {
     const id = memory.id || `mem_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
     const now = Date.now();
@@ -122,6 +163,16 @@ class MemoryCore {
   }
 
   // Memory recall with Hebbian strengthening
+  /**
+   * Recall memories using semantic search with Hebbian strengthening.
+   * @param {string} query - Search query
+   * @param {Object} [options] - Recall options
+   * @param {number} [options.limit=10] - Maximum results to return
+   * @param {string} [options.type] - Filter by memory type
+   * @param {number} [options.minImportance=1] - Minimum importance level
+   * @param {string[]} [options.tags] - Filter by tags (must match at least one)
+   * @returns {Promise<Array<Object>} Array of matching memories
+   */
   async recall(query, options = {}) {
     const { limit = 10, type, minImportance = 1, tags } = options;
     
@@ -129,14 +180,16 @@ class MemoryCore {
     const vectorResults = await this.vectorDb.search(query, {
       projectId: this.projectId,
       limit: limit * 2,
-      minScore: 0.3
+      minScore: 0.05
     });
 
-    // Get full memory records
+    // Get full memory records from vector results
     const memories = [];
+    const seenIds = new Set();
     for (const result of vectorResults) {
       const memory = this._getById(result.id);
-      if (memory) {
+      if (memory && !seenIds.has(memory.id)) {
+        seenIds.add(memory.id);
         // Apply filters
         if (type && memory.type !== type) continue;
         if (memory.importance < minImportance) continue;
@@ -153,10 +206,38 @@ class MemoryCore {
       }
     }
 
+    // Fallback: text-based search if vector search returned no results
+    if (memories.length === 0) {
+      const fallbackMemories = this.db.prepare(`
+        SELECT * FROM memories 
+        WHERE project_id = ? AND (content LIKE ? OR content LIKE ?)
+        ORDER BY importance DESC, created_at DESC
+        LIMIT ?
+      `).all(this.projectId, `%${query}%`, `%${query.split(' ').join('%')}%`, limit);
+      
+      for (const memory of fallbackMemories) {
+        if (type && memory.type !== type) continue;
+        if (memory.importance < minImportance) continue;
+        if (tags && tags.length > 0) {
+          const memTags = JSON.parse(memory.tags || '[]');
+          if (!tags.some(t => memTags.includes(t))) continue;
+        }
+        
+        this._strengthenMemory(memory.id);
+        memories.push(memory);
+      }
+    }
+
     return memories;
   }
 
   // Proactive context injection based on current work
+  /**
+   * Get proactive context relevant to current work files and task.
+   * @param {string[]} currentFiles - List of current file paths
+   * @param {string} [currentTask] - Description of current task
+   * @returns {Promise<Object>} Context object with memories, todos, and knowledge
+   */
   async proactiveContext(currentFiles, currentTask) {
     const context = {
       memories: [],
@@ -180,7 +261,7 @@ class MemoryCore {
     context.todos = this._getActiveTodos();
 
     // Get relevant knowledge graph entries
-    context.knowledge = this._getRelevantKnowledge(currentFiles, currentTask);
+    context.knowledge = await this._getRelevantKnowledge(currentFiles, currentTask);
 
     // Deduplicate and rank by relevance
     context.memories = this._deduplicateAndRank(context.memories);
@@ -318,13 +399,14 @@ class MemoryCore {
     `).all(this.projectId);
   }
 
-  _getRelevantKnowledge(files, task) {
+  async _getRelevantKnowledge(files, task) {
     const queries = [...files];
     if (task) queries.push(task);
     
     const knowledge = new Set();
     for (const query of queries) {
-      const results = this.queryKnowledge(query);
+      const results = await this.queryKnowledge(query);
+      if (!results) continue;
       results.forEach(r => knowledge.add(JSON.stringify(r)));
     }
     

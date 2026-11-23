@@ -28,14 +28,17 @@
   "files": [
     "cli",
     "packages",
-    "integrations"
+    "integrations",
+    "README.md",
+    "LICENSE"
   ],
   "main": "cli/index.js",
   "scripts": {
     "start": "node cli/index.js",
     "dev": "node cli/index.js --dev",
     "test": "node test/run-tests.js",
-    "audit": "node scripts/audit.js"
+    "audit": "node scripts/audit.js",
+    "build": "node scripts/build.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.0.0",

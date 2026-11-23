@@ -8,13 +8,24 @@ const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio
 const { CallToolRequestSchema, ListToolsRequestSchema } = require('@modelcontextprotocol/sdk/types.js');
 const { MemoryCore } = require('../memory-core/memory-core');
 
+// Constants
+const SERVER_NAME = 'aidersync-memory';
+const SERVER_VERSION = '1.0.0';
+const DEFAULT_PROJECT_ID = 'default';
+
 class AiderSyncMCPServer {
+  /**
+   * @param {Object} options - Server options
+   * @param {string} [options.projectId='default'] - Project ID for memory isolation
+   */
   constructor(options = {}) {
-    this.memoryCore = new MemoryCore({ projectId: options.projectId || 'default' });
+    /** @type {import('../memory-core/memory-core').MemoryCore} */
+    this.memoryCore = new MemoryCore({ projectId: options.projectId || DEFAULT_PROJECT_ID });
+    /** @type {import('@modelcontextprotocol/sdk/server/index.js').Server} */
     this.server = new Server(
       {
-        name: 'aidersync-memory',
-        version: '1.0.0'
+        name: SERVER_NAME,
+        version: SERVER_VERSION
       },
       {
         capabilities: {
@@ -254,13 +265,42 @@ class AiderSyncMCPServer {
           }
 
           case 'memory_update': {
-            // Implementation would update memory
-            return { content: [{ type: 'text', text: `Memory ${args.id} updated` }] };
+            // Update an existing memory - verify it exists first
+            const existing = this.memoryCore._getById(args.id);
+            if (!existing) {
+              throw new Error(`Memory not found: ${args.id}`);
+            }
+            const updates = {};
+            if (args.content !== undefined) updates.content = args.content;
+            if (args.importance !== undefined) updates.importance = args.importance;
+            if (args.tags !== undefined) updates.tags = args.tags;
+            if (args.metadata !== undefined) updates.metadata = args.metadata;
+            
+            const now = Date.now();
+            const setClauses = [];
+            const params = [];
+            if (updates.content !== undefined) { setClauses.push('content = ?'); params.push(updates.content); }
+            if (updates.importance !== undefined) { setClauses.push('importance = ?'); params.push(updates.importance); }
+            if (updates.tags !== undefined) { setClauses.push('tags = ?'); params.push(JSON.stringify(updates.tags)); }
+            if (updates.metadata !== undefined) { setClauses.push('metadata = ?'); params.push(JSON.stringify(updates.metadata)); }
+            setClauses.push('updated_at = ?'); params.push(now);
+            params.push(args.id, this.memoryCore.projectId);
+            
+            this.memoryCore.db.prepare(`
+              UPDATE memories SET ${setClauses.join(', ')} WHERE id = ? AND project_id = ?
+            `).run(...params);
+            
+            return { content: [{ type: 'text', text: `Memory ${args.id} updated successfully` }] };
           }
 
           case 'memory_delete': {
-            // Implementation would delete memory
-            return { content: [{ type: 'text', text: `Memory ${args.id} deleted` }] };
+            const existing = this.memoryCore._getById(args.id);
+            if (!existing) {
+              throw new Error(`Memory not found: ${args.id}`);
+            }
+            this.memoryCore.db.prepare('DELETE FROM memories WHERE id = ? AND project_id = ?').run(args.id, this.memoryCore.projectId);
+            this.memoryCore.vectorDb.deleteVector(args.id);
+            return { content: [{ type: 'text', text: `Memory ${args.id} deleted successfully` }] };
           }
 
           case 'proactive_context': {
@@ -333,12 +373,43 @@ class AiderSyncMCPServer {
 
           // Advanced tools
           case 'forget': {
-            // Implementation would mark memory as forgotten
+            const existing = this.memoryCore._getById(args.id);
+            if (!existing) {
+              throw new Error(`Memory not found: ${args.id}`);
+            }
+            // Mark as forgotten by setting type to 'forgotten' and adding reason to metadata
+            const metadata = JSON.parse(existing.metadata || '{}');
+            metadata.forgotten = true;
+            metadata.forgottenReason = args.reason;
+            metadata.forgottenAt = Date.now();
+            
+            this.memoryCore.db.prepare(`
+              UPDATE memories SET type = 'forgotten', metadata = ?, updated_at = ? WHERE id = ? AND project_id = ?
+            `).run(JSON.stringify(metadata), Date.now(), args.id, this.memoryCore.projectId);
+            
             return { content: [{ type: 'text', text: `Memory ${args.id} marked as forgotten: ${args.reason}` }] };
           }
 
           case 'set_reminder': {
-            // Implementation would set reminder
+            const reminder = {
+              id: `rem_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+              message: args.message,
+              trigger: args.trigger || 'time',
+              time: args.time,
+              context: args.context,
+              createdAt: Date.now(),
+              active: true
+            };
+            
+            // Store reminder as a special memory type
+            await this.memoryCore.store({
+              content: `REMINDER: ${args.message}`,
+              type: 'reminder',
+              importance: 4,
+              tags: ['reminder', args.trigger || 'time'],
+              metadata: reminder
+            });
+            
             return { content: [{ type: 'text', text: `Reminder set: ${args.message}` }] };
           }
 
@@ -373,6 +444,10 @@ class AiderSyncMCPServer {
     return intersection.size / union.size;
   }
 
+  /**
+   * Start the MCP server with stdio transport.
+   * @returns {Promise<void>}
+   */
   async start() {
     await this.memoryCore.initialize();
     
@@ -385,7 +460,7 @@ class AiderSyncMCPServer {
 
 async function startMCPServer(port = 3030, dev = false) {
   // For stdio transport (used by Cursor, Claude Code)
-  const server = new AiderSyncMCPServer({ projectId: process.env.AIDERSYNC_PROJECT_ID || 'default' });
+  const server = new AiderSyncMCPServer({ projectId: process.env.AIDERSYNC_PROJECT_ID || DEFAULT_PROJECT_ID });
   await server.start();
 }
 
