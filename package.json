@@ -1,5 +1,5 @@
 {
-  "name": "aidersync-memory",
+  "name": "@zkzwilliamzhou/aidersync-memory",
   "version": "1.0.0",
   "description": "AI Agent Memory & State Synchronization Platform - Give your AI assistants persistent memory across sessions and devices",
   "keywords": [
