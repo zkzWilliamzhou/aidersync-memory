@@ -1,9 +1,7 @@
 # AiderSync Memory
 
-> **Install note (2026-12-03):** this project is not yet published to npm/PyPI. Install directly from GitHub until the first registry release.
+> **Install note (2026-12-03):** this project is not yet published to npm/PyPI. Source version is 1.0.0. Install directly from GitHub until the first registry release.
 
-[![npm version](https://img.shields.io/npm/v/aidersync-memory.svg)](https://www.npmjs.com/package/aidersync-memory)
-[![npm downloads](https://img.shields.io/npm/dm/aidersync-memory.svg)](https://www.npmjs.com/package/aidersync-memory)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Node.js Version](https://img.shields.io/node/v/aidersync-memory.svg)](https://nodejs.org/)
 [![CI/CD](https://github.com/zkzWilliamzhou/aidersync-memory/workflows/CI%2FCD%20Pipeline/badge.svg)](https://github.com/zkzWilliamzhou/aidersync-memory/actions)
