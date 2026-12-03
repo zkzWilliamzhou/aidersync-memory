@@ -1,5 +1,7 @@
 # AiderSync Memory
 
+> **Install note (2026-12-03):** this project is not yet published to npm/PyPI. Install directly from GitHub until the first registry release.
+
 [![npm version](https://img.shields.io/npm/v/aidersync-memory.svg)](https://www.npmjs.com/package/aidersync-memory)
 [![npm downloads](https://img.shields.io/npm/dm/aidersync-memory.svg)](https://www.npmjs.com/package/aidersync-memory)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -52,7 +54,7 @@
 
 ```bash
 # Global installation (recommended)
-npm install -g aidersync-memory
+npm install -g github:zkzWilliamzhou/aidersync-memory
 
 # Or use npx for one-off commands
 npx aidersync-memory@latest
